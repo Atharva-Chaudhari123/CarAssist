@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "711383975209",
+    "project_id": "coral-shoreline-475503-a2",
+    "storage_bucket": "coral-shoreline-475503-a2.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:711383975209:android:38ffd0c72a8c97368ba338",
+        "android_client_info": {
+          "package_name": "com.example.carassist"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "711383975209-0rncokocah88u7tdhcibpef98q5e2m0s.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB55srpIIDB2ONWTlRtX2pVkn8a2SSGt5s"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "711383975209-0rncokocah88u7tdhcibpef98q5e2m0s.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
