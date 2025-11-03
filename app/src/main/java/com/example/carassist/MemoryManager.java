@@ -143,4 +143,53 @@ public class MemoryManager {
     public String getUserFact(String key) {
         return userMemoryCache.get(key);
     }
+
+    public List<UserFact> getUserFactsForDisplay() {
+        List<UserFact> facts = new ArrayList<>();
+        for (Map.Entry<String, String> entry : userMemoryCache.entrySet()) {
+            facts.add(new UserFact(entry.getKey(), entry.getValue()));
+        }
+        return facts;
+    }
+
+
+    // API key changes
+    // --- API Key Storage ---
+    private static final String GEMINI_API_KEY = "gemini_api_key";
+
+    /**
+     * Save Gemini API Key securely
+     */
+    public void saveGeminiApiKey(String apiKey) {
+        if (apiKey != null && !apiKey.trim().isEmpty()) {
+            sharedPreferences.edit().putString(GEMINI_API_KEY, apiKey).apply();
+            Log.i("MemoryManager", "Gemini API Key saved");
+        }
+    }
+
+    /**
+     * Get stored Gemini API Key
+     */
+    public String getGeminiApiKey() {
+        return sharedPreferences.getString(GEMINI_API_KEY, "");
+    }
+
+    /**
+     * Check if API Key is stored
+     */
+    public boolean hasGeminiApiKey() {
+        return sharedPreferences.contains(GEMINI_API_KEY);
+    }
+
+    /**
+     * Get masked API Key for display
+     */
+    public String getMaskedApiKey() {
+        String apiKey = getGeminiApiKey();
+        if (apiKey.isEmpty() || apiKey.length() < 12) {
+            return "";
+        }
+        return apiKey.substring(0, 8) + "..." + apiKey.substring(apiKey.length() - 4);
+    }
+
 }

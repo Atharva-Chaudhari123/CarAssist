@@ -20,7 +20,7 @@ public class GeminiClient {
 
     private static final String API_KEY = "AIzaSyCgNySsDT_XldhL-B4HUsp06U4WYR3AiOs";
     private static final String API_URL =
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=" + API_KEY;
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + API_KEY;
 
     /**
      * Sends the complete context (query, history, facts) to Gemini.
@@ -82,6 +82,18 @@ public class GeminiClient {
         // --- 1. Construct Full Contents Array (Memory + History + User Query) ---
         JSONArray contentsArray = new JSONArray();
 
+        // 1.0 Inject CURRENT DATE CONTEXT (CRITICAL FOR CALENDAR)
+        java.text.SimpleDateFormat dateFormat = new java.text.SimpleDateFormat("EEEE, MMMM d, yyyy", java.util.Locale.US);
+        String currentDate = dateFormat.format(new java.util.Date());
+
+        JSONObject dateContext = new JSONObject()
+                .put("role", "user")
+                .put("parts", new JSONArray().put(new JSONObject().put("text",
+                        "CURRENT DATE CONTEXT: Today is " + currentDate + ". " +
+                                "When user asks about 'today', they mean " + currentDate + ". " +
+                                "When they ask about calendar events, always use the current date context.")));
+        contentsArray.put(dateContext);
+
         // 1.1 Inject User Memory Facts as the FIRST user message (not system role)
         if (!userMemoryFacts.isEmpty()) {
             StringBuilder factText = new StringBuilder("CONTEXT: Remember these facts about the user: ");
@@ -110,8 +122,19 @@ public class GeminiClient {
                 .put("parts", new JSONArray().put(new JSONObject().put("text", query)));
         contentsArray.put(queryContent);
 
-        // --- 2. Construct Function Declaration (Tool) ---
-        JSONArray toolsArray = new JSONArray().put(new JSONObject().put("functionDeclarations", new JSONArray().put(buildSaveUserFactDeclaration())));
+        // --- 2. Construct Tools Array (Function Declarations + Google Search) ---
+        JSONArray toolsArray = new JSONArray();
+
+        // 2.1 Add Function Declarations
+        JSONArray functionDeclarations = new JSONArray();
+        functionDeclarations.put(buildSaveUserFactDeclaration());
+        functionDeclarations.put(buildCalendarDeclaration());
+        functionDeclarations.put(buildSendEmailDeclaration());
+        functionDeclarations.put(buildGetRecentEmailsDeclaration());
+
+        if (functionDeclarations.length() > 0) {
+            toolsArray.put(new JSONObject().put("functionDeclarations", functionDeclarations));
+        }
 
         // --- 3. Construct Final Payload ---
         JSONObject payload = new JSONObject();
@@ -124,7 +147,12 @@ public class GeminiClient {
                 "You are a friendly, concise, and helpful car co-pilot. Keep your responses brief. " +
                         "When the user provides personal information (name, age, location, preferences, car details, etc.), " +
                         "ALWAYS use the saveUserFact function to store it permanently. " +
-                        "After saving, acknowledge what you saved and continue the conversation naturally. " +
+                        "When the user asks about their schedule, calendar, meetings, or events for ANY date (today, tomorrow, specific dates), " +
+                        "use the getCalendarEvents function. You MUST convert relative dates like 'tomorrow', 'next Monday', 'next week' " +
+                        "into YYYY-MM-DD format before calling the function. " +
+                        "When the user wants to send an email, use the sendEmail function. You can use contact names or email addresses. " +
+                        "When the user asks to check emails, view inbox, or see recent messages, use the getRecentEmails function. " +
+                        "After using functions, continue the conversation naturally. " +
                         "Do not show JSON or function details to the user - just have a normal conversation.")));
         payload.put("systemInstruction", systemInstruction);
 
@@ -152,6 +180,72 @@ public class GeminiClient {
         return new JSONObject()
                 .put("name", "saveUserFact")
                 .put("description", "Saves a permanent fact about the user or their car (name, home/work address, car type, preferences) for long-term memory across sessions.")
+                .put("parameters", parameters);
+    }
+
+    /**
+     * Defines the JSON schema for the getCalendarEvents function tool.
+     */
+    private static JSONObject buildCalendarDeclaration() throws Exception {
+        JSONObject properties = new JSONObject();
+        properties.put("date", new JSONObject()
+                .put("type", "string")
+                .put("description", "Date in YYYY-MM-DD format. Examples: '2025-11-04' for tomorrow, '2025-11-10' for next week. If not specified, use today."));
+
+        JSONObject parameters = new JSONObject();
+        parameters.put("type", "object");
+        parameters.put("properties", properties);
+        parameters.put("required", new JSONArray()); // Still optional, but now Gemini can provide it
+
+        return new JSONObject()
+                .put("name", "getCalendarEvents")
+                .put("description", "Get all calendar events for a specific date. Use when user asks about schedule, meetings, or events for any date including today, tomorrow, or specific dates. If user says 'tomorrow', calculate tomorrow's date in YYYY-MM-DD format.")
+                .put("parameters", parameters);
+    }
+
+    /**
+     * Defines the JSON schema for the sendEmail function tool.
+     */
+    private static JSONObject buildSendEmailDeclaration() throws Exception {
+        JSONObject properties = new JSONObject();
+        properties.put("to", new JSONObject()
+                .put("type", "string")
+                .put("description", "Recipient email address or contact name. If name, will search contacts."));
+        properties.put("subject", new JSONObject()
+                .put("type", "string")
+                .put("description", "Email subject line."));
+        properties.put("body", new JSONObject()
+                .put("type", "string")
+                .put("description", "Email body content."));
+
+        JSONObject parameters = new JSONObject();
+        parameters.put("type", "object");
+        parameters.put("properties", properties);
+        parameters.put("required", new JSONArray().put("to").put("subject").put("body"));
+
+        return new JSONObject()
+                .put("name", "sendEmail")
+                .put("description", "Send an email to a recipient. Can use email address or contact name. The system will automatically search contacts if a name is provided.")
+                .put("parameters", parameters);
+    }
+
+    /**
+     * Defines the JSON schema for the getRecentEmails function tool.
+     */
+    private static JSONObject buildGetRecentEmailsDeclaration() throws Exception {
+        JSONObject properties = new JSONObject();
+        properties.put("count", new JSONObject()
+                .put("type", "number")
+                .put("description", "Number of recent emails to retrieve (default: 5, max: 10)."));
+
+        JSONObject parameters = new JSONObject();
+        parameters.put("type", "object");
+        parameters.put("properties", properties);
+        parameters.put("required", new JSONArray()); // Optional parameter
+
+        return new JSONObject()
+                .put("name", "getRecentEmails")
+                .put("description", "Get recent emails from inbox. Use when user asks to check emails, see recent messages, or view inbox. Returns sender, subject, and preview for each email.")
                 .put("parameters", parameters);
     }
 

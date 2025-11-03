@@ -80,16 +80,14 @@ public class MainScreen extends Screen implements DefaultLifecycleObserver {
         super(carContext);
         getLifecycle().addObserver(this);
 
-        // 1. Initialize Memory Manager
+        // Initialize Memory Manager
         this.memoryManager = new MemoryManager(carContext);
 
-        // 2. Initialize TTS
+        // Initialize TTS and Speech Recognizer
         initializeTextToSpeech();
-
-        // 3. Initialize SpeechRecognizer
         initializeSpeechRecognizer();
 
-        // 4. Set Initial State (loads persistent memory facts)
+        // Set initial state with welcome message
         String welcomeMessage = getInitialWelcomeMessage(memoryManager.getUserMemoryFacts());
         this.chatState = new ChatState(ChatStatus.IDLE, welcomeMessage);
         addToChatHistory(welcomeMessage);
@@ -355,23 +353,175 @@ public class MainScreen extends Screen implements DefaultLifecycleObserver {
         });
     }
 
+    // --- Calendar Integration ---
+    private String getCalendarEvents(JSONObject args) {
+        try {
+            // Get date parameter (optional - defaults to today)
+            String date = args.optString("date", "");
+
+            Log.d("Calendar", "Getting events for date: " + (date.isEmpty() ? "today" : date));
+
+            CalendarService calendarService = new CalendarService(getCarContext());
+
+            if (!calendarService.isCalendarAccessAvailable()) {
+                return "I don't have access to your calendar. Please check the phone app permissions.";
+            }
+
+            // Get events for the specified date
+            List<CalendarEvent> events = calendarService.getEventsForDate(date);
+
+            // Return raw event data - let Gemini format the response
+            return formatCalendarEventsForGemini(events, date);
+
+        } catch (Exception e) {
+            Log.e("Calendar", "Error getting calendar events", e);
+            return "Sorry, I couldn't access your calendar right now.";
+        }
+    }
+
+    private String formatCalendarEventsForGemini(List<CalendarEvent> events, String date) {
+        String displayDate = date.isEmpty() ? "today" : date;
+
+        if (events.isEmpty()) {
+            return "CALENDAR_DATA: No events found for " + displayDate;
+        }
+
+        StringBuilder eventData = new StringBuilder();
+        eventData.append("CALENDAR_DATA for ").append(displayDate).append(":\n");
+
+        for (CalendarEvent event : events) {
+            eventData.append("- ").append(event.getTitle());
+            if (event.getStartTime() != null) {
+                java.text.SimpleDateFormat timeFormat = new java.text.SimpleDateFormat("h:mm a", java.util.Locale.US);
+                eventData.append(" at ").append(timeFormat.format(event.getStartTime()));
+            }
+            if (event.getLocation() != null && !event.getLocation().isEmpty()) {
+                eventData.append(" (Location: ").append(event.getLocation()).append(")");
+            }
+            eventData.append("\n");
+        }
+
+        return eventData.toString();
+    }
+    //Email integration
+    private String sendEmail(JSONObject args) {
+        try {
+            String to = args.getString("to");
+            String subject = args.getString("subject");
+            String body = args.getString("body");
+
+            Log.d("Email", "Sending email to: " + to + ", Subject: " + subject);
+
+            EmailService emailService = new EmailService(getCarContext());
+
+            if (!emailService.isGmailAccessAvailable()) {
+                return "I don't have access to send emails. Please check permissions.";
+            }
+
+            // Use intelligent email composition
+            String composedBody = emailService.composeEmailBody(body, to);
+            Log.d("Email", "Original: " + body + " | Composed: " + composedBody);
+
+            String result = emailService.sendEmail(to, subject, composedBody);
+            return result;
+
+        } catch (Exception e) {
+            Log.e("Email", "Error sending email", e);
+            return "Sorry, I couldn't send the email right now.";
+        }
+    }
+    private String formatCalendarResponse(List<CalendarEvent> events, int startHour, int endHour) {
+        if (events.isEmpty()) {
+            return String.format("You have no events scheduled between %d:00 and %d:00 today.",  startHour, endHour);
+        }
+
+        StringBuilder response = new StringBuilder();
+        response.append(String.format("Between %d:00 and %d:00 today, you have ", startHour, endHour));
+
+        if (events.size() == 1) {
+            response.append("1 event: ");
+            response.append(events.get(0).toVoiceFormat());
+        } else {
+            response.append(events.size()).append(" events: ");
+            for (int i = 0; i < events.size(); i++) {
+                if (i > 0) {
+                    if (i == events.size() - 1) {
+                        response.append(", and ");
+                    } else {
+                        response.append(", ");
+                    }
+                }
+                response.append(events.get(i).toVoiceFormat());
+            }
+        }
+
+        return response.toString();
+    }
+    private String getRecentEmails(JSONObject args) {
+        try {
+            int count = args.optInt("count", 5);
+            if (count > 10) count = 10;
+
+            EmailService emailService = new EmailService(getCarContext());
+            List<EmailService.EmailSummary> emails = emailService.getRecentEmails(count);
+
+            if (emails.isEmpty()) {
+                return "No recent emails found in your inbox.";
+            }
+
+            StringBuilder response = new StringBuilder();
+            response.append("Here are your recent ").append(emails.size()).append(" emails:\n\n");
+
+            for (EmailService.EmailSummary email : emails) {
+                response.append("• From: ").append(email.from).append("\n");
+                response.append("  Subject: ").append(email.subject).append("\n");
+
+                // Use the pre-generated intelligent summary from batch processing
+                if (email.summary != null && !email.summary.isEmpty()) {
+                    response.append("  Summary: ").append(email.summary).append("\n");
+                } else {
+                    // Fallback to snippet if summary is not available
+                    response.append("  Preview: ").append(email.snippet).append("\n");
+                }
+                response.append("\n");
+            }
+
+            return response.toString();
+
+        } catch (Exception e) {
+            Log.e("Email", "Error getting recent emails", e);
+            return "Sorry, I couldn't access your emails right now.";
+        }
+    }
+
     private String executeFunctionCall(String functionName, JSONObject args) {
         try {
-            if ("saveUserFact".equals(functionName)) {
-                String key = args.getString("key");
-                String value = args.getString("value");
-                memoryManager.saveUserFact(key, value);
+            switch (functionName) {
+                case "saveUserFact":
+                    String key = args.getString("key");
+                    String value = args.getString("value");
+                    memoryManager.saveUserFact(key, value);
 
-                String response = "I've saved that information! I'll remember that your " + key + " is " + value + ".";
-                Log.i("FunctionCall", "Saved user fact: " + key + " = " + value);
-                return response;
-            } else {
-                Log.w("FunctionCall", "Unknown function requested: " + functionName);
-                return "I'm not able to perform that action right now.";
+                    String response = "I've saved that information! I'll remember that your " + key + " is " + value + ".";
+                    Log.i("FunctionCall", "Saved user fact: " + key + " = " + value);
+                    return response;
+
+                case "getCalendarEvents":
+                    return getCalendarEvents(args);
+
+                case "sendEmail":
+                    return sendEmail(args);
+
+                case "getRecentEmails":
+                    return getRecentEmails(args);
+
+                default:
+                    Log.w("FunctionCall", "Unknown function requested: " + functionName);
+                    return "I'm not able to perform that action right now.";
             }
         } catch (Exception e) {
             Log.e("FunctionCall", "Error executing function " + functionName + ": " + e.getMessage());
-            return "Sorry, I encountered an error while saving your information.";
+            return "Sorry, I encountered an error while processing your request.";
         }
     }
 
@@ -431,52 +581,99 @@ public class MainScreen extends Screen implements DefaultLifecycleObserver {
     public Template onGetTemplate() {
         try {
             if (!isScreenActive) {
-                // Return a simple template if screen is not active
-                return new PaneTemplate.Builder(new Pane.Builder().setLoading(true).build())
-                        .setTitle("Car Assistant")
-                        .build();
+                return createLoadingTemplate();
             }
 
+            // Create actions
             Action micAction = new Action.Builder()
                     .setTitle("Speak")
                     .setIcon(new CarIcon.Builder(
-                            IconCompat.createWithResource(getCarContext(), MIC_ICON)).build())
+                            IconCompat.createWithResource(getCarContext(), android.R.drawable.ic_btn_speak_now))
+                            .build())
                     .setOnClickListener(this::startVoiceInput)
                     .build();
 
-            Action resetSessionAction = new Action.Builder()
+            Action resetAction = new Action.Builder()
                     .setIcon(new CarIcon.Builder(
-                            IconCompat.createWithResource(getCarContext(), RESET_ICON)).build())
+                            IconCompat.createWithResource(getCarContext(), android.R.drawable.ic_menu_delete))
+                            .build())
                     .setOnClickListener(this::clearSessionAndRefresh)
                     .build();
 
             ActionStrip actionStrip = new ActionStrip.Builder()
                     .addAction(micAction)
-                    .addAction(resetSessionAction)
+                    .addAction(resetAction)
                     .build();
 
+            // Handle different states
             if (chatState.status == ChatStatus.THINKING) {
-                return new PaneTemplate.Builder(new Pane.Builder().setLoading(true).build())
-                        .setTitle("Gemini Co-Pilot")
-                        .setActionStrip(actionStrip)
-                        .build();
+                return createLoadingTemplate();
             } else {
-                String displayText = chatState.geminiResponse;
-                if (displayText.length() > 1000) {
-                    displayText = displayText.substring(0, 1000) + "\n\n[Message truncated for display...]";
-                }
-
-                return new LongMessageTemplate.Builder(displayText)
-                        .setTitle("Gemini Co-Pilot")
-                        .setActionStrip(actionStrip)
-                        .build();
+                return createMessageTemplate();
             }
+
         } catch (Exception e) {
             Log.e("MainScreen", "Error building template: " + e.getMessage());
-            // Fallback template
-            return new PaneTemplate.Builder(new Pane.Builder().setLoading(true).build())
-                    .setTitle("Car Assistant")
-                    .build();
+            return createErrorTemplate();
         }
+    }
+
+    private Template createLoadingTemplate() {
+        return new PaneTemplate.Builder(
+                new Pane.Builder()
+                        .setLoading(true)
+                        .build())
+                .setTitle("Car Assistant")
+                .setHeaderAction(Action.APP_ICON)
+                .build();
+    }
+
+    private Template createMessageTemplate() {
+        String displayText = chatState.geminiResponse;
+
+        if (displayText == null || displayText.trim().isEmpty()) {
+            displayText = "Welcome to Car Assistant! Tap the microphone to start speaking.";
+        }
+
+        // Truncate very long messages for display
+        if (displayText.length() > 500) {
+            displayText = displayText.substring(0, 500) + "\n\n[Message truncated...]";
+        }
+
+        return new LongMessageTemplate.Builder(displayText)
+                .setTitle("Gemini Co-Pilot")
+                .setHeaderAction(Action.APP_ICON)
+                .setActionStrip(createActionStrip())
+                .build();
+    }
+
+    private Template createErrorTemplate() {
+        return new LongMessageTemplate.Builder("Welcome to Car Assistant! Ready to help you.")
+                .setTitle("Car Assistant")
+                .setHeaderAction(Action.APP_ICON)
+                .setActionStrip(createActionStrip())
+                .build();
+    }
+
+    private ActionStrip createActionStrip() {
+        Action micAction = new Action.Builder()
+                .setTitle("Speak")
+                .setIcon(new CarIcon.Builder(
+                        IconCompat.createWithResource(getCarContext(), android.R.drawable.ic_btn_speak_now))
+                        .build())
+                .setOnClickListener(this::startVoiceInput)
+                .build();
+
+        Action resetAction = new Action.Builder()
+                .setIcon(new CarIcon.Builder(
+                        IconCompat.createWithResource(getCarContext(), android.R.drawable.ic_menu_delete))
+                        .build())
+                .setOnClickListener(this::clearSessionAndRefresh)
+                .build();
+
+        return new ActionStrip.Builder()
+                .addAction(micAction)
+                .addAction(resetAction)
+                .build();
     }
 }
